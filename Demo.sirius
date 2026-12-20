@@ -1,0 +1,226 @@
+-- Demo.sirius
+-- Full Stable Sirius Showcase
+
+CREATE DATABASE enterprise;
+USE enterprise;
+
+SHOW DATABASES;
+
+-- =====================================================
+-- TABLE CREATION
+-- =====================================================
+
+CREATE TABLE employees (
+    id INT,
+    name STRING,
+    department STRING,
+    salary DOUBLE,
+    active BOOL
+);
+
+CREATE TABLE projects (
+    emp_id INT,
+    project STRING
+);
+
+SHOW TABLES;
+
+SHOW COLUMNS FROM employees;
+
+-- =====================================================
+-- INSERT DATA
+-- =====================================================
+
+INSERT INTO employees VALUES
+    (1, "Alice",   "Engineering", 95000.0, TRUE),
+    (2, "Bob",     "Design",      72000.0, TRUE),
+    (3, "Charlie", "Engineering", 88000.0, TRUE),
+    (4, "Diana",   "HR",          65000.0, FALSE),
+    (5, "Eve",     "Marketing",   70000.0, TRUE),
+    (6, "Frank",   "Engineering", 99000.0, TRUE),
+    (7, "Grace",   "Design",      81000.0, FALSE);
+
+INSERT INTO projects VALUES
+    (1, "Compiler"),
+    (1, "Database"),
+    (2, "UI System"),
+    (3, "Parser"),
+    (6, "Networking");
+
+-- =====================================================
+-- BASIC SELECTS
+-- =====================================================
+
+SELECT * FROM employees;
+
+SELECT id, name, salary FROM employees;
+
+SELECT name AS employee_name, salary AS income
+FROM employees;
+
+-- =====================================================
+-- WHERE CLAUSES
+-- =====================================================
+
+SELECT * FROM employees
+WHERE salary > 80000.0;
+
+SELECT * FROM employees
+WHERE department == "Engineering"
+AND salary > 90000.0;
+
+SELECT * FROM employees
+WHERE active == FALSE
+OR salary < 70000.0;
+
+-- =====================================================
+-- LIKE QUERIES
+-- =====================================================
+
+SELECT * FROM employees
+WHERE name LIKE "A%";
+
+SELECT * FROM employees
+WHERE name LIKE "%e";
+
+SELECT * FROM employees
+WHERE department LIKE "%ing%";
+
+-- =====================================================
+-- DISTINCT
+-- =====================================================
+
+SELECT DISTINCT department FROM employees;
+
+-- =====================================================
+-- ORDER BY
+-- =====================================================
+
+SELECT * FROM employees
+ORDER BY salary DESC;
+
+SELECT * FROM employees
+ORDER BY salary ASC;
+
+-- =====================================================
+-- UPDATE
+-- =====================================================
+
+UPDATE employees
+SET salary = 100000.0
+WHERE name == "Alice";
+
+UPDATE employees
+SET salary = 85000.0, active = TRUE
+WHERE name == "Grace";
+
+SELECT * FROM employees;
+
+-- =====================================================
+-- ALTER TABLE
+-- =====================================================
+
+ALTER TABLE employees
+ADD COLUMN age INT,
+ADD COLUMN email STRING;
+
+SHOW COLUMNS FROM employees;
+
+UPDATE employees
+SET age = 24
+WHERE name == "Alice";
+
+UPDATE employees
+SET age = 28
+WHERE name == "Bob";
+
+UPDATE employees
+SET email = "alice@sirius.dev"
+WHERE name == "Alice";
+
+UPDATE employees
+SET email = "bob@sirius.dev"
+WHERE name == "Bob";
+
+SELECT * FROM employees;
+
+-- =====================================================
+-- JOINS
+-- =====================================================
+
+SELECT * FROM employees
+INNER JOIN projects
+ON employees.id = projects.emp_id;
+
+SELECT * FROM employees
+LEFT JOIN projects
+ON employees.id = projects.emp_id;
+
+SELECT * FROM employees
+RIGHT JOIN projects
+ON employees.id = projects.emp_id;
+
+SELECT * FROM employees
+FULL JOIN projects
+ON employees.id = projects.emp_id;
+
+SELECT name, project
+FROM employees
+INNER JOIN projects
+ON employees.id = projects.emp_id;
+
+-- =====================================================
+-- AGGREGATES
+-- =====================================================
+
+SELECT COUNT(*) FROM employees;
+
+SELECT COUNT(email) FROM employees;
+
+SELECT SUM(salary) FROM employees;
+
+SELECT AVG(salary) FROM employees;
+
+SELECT MIN(salary) FROM employees;
+
+SELECT MAX(salary) FROM employees;
+
+SELECT COUNT(*) FROM employees
+WHERE department == "Engineering";
+
+SELECT AVG(salary) FROM employees
+WHERE active == TRUE;
+
+-- =====================================================
+-- DELETE
+-- =====================================================
+
+DELETE FROM employees
+WHERE active == FALSE;
+
+SELECT * FROM employees;
+
+-- =====================================================
+-- DROP COLUMN
+-- =====================================================
+
+ALTER TABLE employees
+DROP COLUMN email;
+
+SHOW COLUMNS FROM employees;
+
+-- =====================================================
+-- SAVE / LOAD
+-- =====================================================
+
+SAVE;
+
+LOAD;
+
+-- =====================================================
+-- FINAL STATE
+-- =====================================================
+
+SELECT * FROM employees;
+
+SELECT * FROM projects;

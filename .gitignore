@@ -1,0 +1,9 @@
+/build/
+/sirius
+/databases/
+*.o
+*.obj
+*.exe
+*.out
+.vscode/
+__pycache__/
