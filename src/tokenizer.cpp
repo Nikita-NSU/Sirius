@@ -1,9 +1,11 @@
+// Лексический анализ SQL: преобразование исходного текста в последовательность токенов. Здесь не проверяется смысл запроса.
 #include "tokenizer.h"
 
 #include <cctype>
 #include <stdexcept>
 #include <unordered_map>
 
+// Таблица соответствий между SQL-словом и типом токена; позволяет быстро узнавать ключевые слова.
 static const std::unordered_map<std::string, TokenType> KEYWORD_TABLE = {
     {"CREATE",    TokenType::TOK_CREATE},
     {"DROP",      TokenType::TOK_DROP},
@@ -77,6 +79,7 @@ static const std::unordered_map<std::string, TokenType> KEYWORD_TABLE = {
     {"NULL",      TokenType::TOK_NULL},
 };
 
+// Если слово не входит в таблицу ключевых слов, считаем его идентификатором (имя таблицы или столбца).
 static TokenType CheckKeyword(const std::string& iWord)
 {
     auto it = KEYWORD_TABLE.find(iWord);
@@ -85,29 +88,35 @@ static TokenType CheckKeyword(const std::string& iWord)
 
 //====================================================================== TOKEN ======================================================================
 
+// Пустой токен до начала разбора: тип UNKOWN, без текста и позиции.
 Token::Token() : _type(TokenType::UNKOWN), _lexeme(""), _line(0), _column(0)
 {
 }
 
+// Конструктор сохраняет тип, лексему и координаты для диагностики.
 Token::Token(const TokenType iType, const std::string& iLexeme, const int iLine, const int iColumn) : _type(iType), _lexeme(iLexeme), _line(iLine), _column(iColumn)
 {
 }
 
+// Возвращает категорию токена, которую проверяет Parser.
 TokenType Token::GetType() const
 {
     return _type;
 }
 
+// Возвращает исходное значение лексемы после обработки токенизатором.
 std::string Token::GetLexeme() const
 {
     return _lexeme;
 }
 
+// Номер строки используется в сообщениях об ошибках.
 int Token::GetLine() const
 {
     return _line;
 }
 
+// Номер столбца помогает найти ошибочный токен.
 int Token::GetColumn() const
 {
     return _column;
@@ -115,10 +124,12 @@ int Token::GetColumn() const
 
 //====================================================================== TOKENIZER ======================================================================
 
+// Начальная позиция чтения — первый символ, номер строки может быть задан сеансом.
 Tokenizer::Tokenizer(const std::string& iText, const int iStartLine) : _input(iText), _position(0), _line(iStartLine), _column(1)
 {
 }
 
+// Возвращает текущий символ или нулевой символ при достижении конца текста.
 char Tokenizer::GetCurrentChar() const
 {
     if (_position >= _input.length()) {
@@ -128,6 +139,7 @@ char Tokenizer::GetCurrentChar() const
     return _input[_position];
 }
 
+// Передвигает курсор на символ и обновляет строку/столбец для диагностики.
 void Tokenizer::Advance()
 {
     if (GetCurrentChar() == '\n') {
@@ -140,6 +152,7 @@ void Tokenizer::Advance()
     _position++;
 }
 
+// Пробелы и переводы строк разделяют токены и не считаются отдельными токенами.
 void Tokenizer::SkipWhiteSpace()
 {
     while (std::isspace(static_cast<unsigned char>(GetCurrentChar()))) {
@@ -147,10 +160,12 @@ void Tokenizer::SkipWhiteSpace()
     }
 }
 
+// Главный алгоритм выделения следующего токена по первому символу и контексту.
 Token Tokenizer::NextToken()
 {
     SkipWhiteSpace();
 
+    // Запоминаем координаты начала лексемы до перемещения курсора.
     int tokenLine = _line;
     int tokenColumn = _column;
 
@@ -160,6 +175,7 @@ Token Tokenizer::NextToken()
         return Token(TokenType::TOK_END_OF_FILE, "", tokenLine, tokenColumn);
     }
 
+    // Идентификаторы и ключевые слова приводятся к верхнему регистру, поэтому SQL-имена нечувствительны к регистру.
     if (std::isalpha(static_cast<unsigned char>(ch)) || ch == '_') {
         std::string word;
 
@@ -172,6 +188,7 @@ Token Tokenizer::NextToken()
         return Token(type, word, tokenLine, tokenColumn);
     }
 
+    // Читаем числовой литерал: возможны знак минус, дробная часть и экспонента.
     if (std::isdigit(static_cast<unsigned char>(ch)) || (ch == '-' && ( _position + 1 < _input.size() ) && std::isdigit(static_cast<unsigned char>(_input[_position + 1])))) {
         std::string number;
 
@@ -195,6 +212,7 @@ Token Tokenizer::NextToken()
             }
         }
 
+        // Экспоненциальная запись числа (например, 1.2e-3); после e обязательна цифра.
         if (GetCurrentChar() == 'e' || GetCurrentChar() == 'E') {
             number += GetCurrentChar(); Advance();
             if (GetCurrentChar() == '+' || GetCurrentChar() == '-') { number += GetCurrentChar(); Advance(); }
@@ -204,6 +222,7 @@ Token Tokenizer::NextToken()
         return Token(TokenType::TOK_NUMBER, number, tokenLine, tokenColumn);
     }
 
+    // Строковый литерал сохраняет регистр; удвоенная кавычка означает одну кавычку внутри строки.
     if (ch == '"' || ch == '\'') {
         const char quote = ch;
         Advance();
@@ -220,6 +239,7 @@ Token Tokenizer::NextToken()
         throw std::runtime_error("Unclosed string literal");
     }
 
+    // Двухсимвольные операторы проверяем раньше одиночных, чтобы >= не распалось на > и =.
     if (ch == '=' && ( _position + 1 < _input.size() ) && _input[_position + 1] == '=') {
         Advance(); Advance();
         return Token(TokenType::TOK_EQUAL_EQUAL, "==", tokenLine, tokenColumn);
@@ -242,6 +262,7 @@ Token Tokenizer::NextToken()
 
     Advance();
 
+    // Оставшиеся односимвольные операции и разделители: скобки, запятые, точка с запятой.
     switch (ch) {
         case '=' : return Token(TokenType::TOK_EQUAL, "=", tokenLine, tokenColumn);
         case '>' : return Token(TokenType::TOK_GREATER, ">", tokenLine, tokenColumn);
@@ -255,5 +276,6 @@ Token Tokenizer::NextToken()
         case '.' : return Token(TokenType::TOK_DOT, ".", tokenLine, tokenColumn);
     }
 
+    // Неизвестный символ возвращается как отдельный токен, чтобы Parser мог сообщить ошибку.
     return Token(TokenType::UNKOWN, std::string(1, ch), tokenLine, tokenColumn);
 }

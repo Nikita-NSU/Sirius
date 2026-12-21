@@ -1,3 +1,4 @@
+// Интерфейс управления базами. DatabaseManager хранит активную базу и резервную копию для ROLLBACK.
 #pragma once
 
 #include "core.h"
@@ -25,8 +26,11 @@ public:
 private:
     void SaveRegistry() const;
 
+    // Одна выбранная база и признак её наличия.
     Database _currentDatabase;
     bool _hasActiveDatabase;
+    // Реестр известных баз данных.
     std::vector<std::string> _dbNames;
+    // Снимок базы до BEGIN; если снимка нет, транзакция не открыта.
     std::optional<Database> _transaction;
 };

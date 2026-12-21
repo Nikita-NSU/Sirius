@@ -1,9 +1,9 @@
-/build/
-/sirius
-/databases/
+build/
+cmake-build-*/
 *.o
-*.obj
 *.exe
-*.out
+*.db
+*.bin
+/sirius
+.idea/
 .vscode/
-__pycache__/

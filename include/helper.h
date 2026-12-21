@@ -1,3 +1,4 @@
+// Общие функции, используемые Parser и QueryExecutor. Здесь только объявления, реализация в helper.cpp.
 #pragma once
 
 #include "core.h"

@@ -1,3 +1,4 @@
+// Основная модель СУБД: столбцы, ячейки, строки, таблицы и базы. Здесь реализованы ограничения, индексы и текстовое хранение.
 #include "core.h"
 #include "bPlusTree.h"
 #include "binaryStorage.h"
@@ -16,6 +17,7 @@
 #include <cctype>
 
 namespace {
+// Закрываем и проверяем поток, чтобы не считать неудачную запись успешной.
 void CommitFile(std::ofstream& ioStream, const std::string& iPath)
 {
     ioStream.close();
@@ -24,10 +26,12 @@ void CommitFile(std::ofstream& ioStream, const std::string& iPath)
 }
 }
 
+// Столбец описывает имя, тип и ограничения. PRIMARY KEY автоматически включает UNIQUE и NOT NULL.
 Column::Column(const std::string& iName, const DataType iType, const bool iPrimary, const bool iUnique, const bool iNotNull) : _columnName(iName), _type(iType), _primary(iPrimary), _unique(iUnique || iPrimary), _notNull(iNotNull || iPrimary)
 {
 }
 
+// Методы Get возвращают свойства столбца, а Set позволяют изменить их.
 std::string Column::GetName() const
 {
     return _columnName;
@@ -58,6 +62,7 @@ bool Column::IsNotNull() const
     return _notNull;
 }
 
+// Пустая ячейка содержит std::monostate, то есть SQL NULL. Остальные конструкторы записывают значение своего типа.
 Cell::Cell() = default;
 
 Cell::Cell(const int iValue) : _value(iValue)
@@ -76,6 +81,7 @@ Cell::Cell(const bool iValue) : _value(iValue)
 {
 }
 
+// Определяем тип значения по активной альтернативе std::variant.
 DataType Cell::GetType() const
 {
     if (IsInt()) { return DataType::INT; }
@@ -85,6 +91,7 @@ DataType Cell::GetType() const
     return DataType::NONE;
 }
 
+// Методы Is проверяют тип, Get извлекают значение указанного типа из variant.
 bool Cell::IsNull() const
 {
     return std::holds_alternative<std::monostate>(_value);
@@ -130,6 +137,7 @@ bool Cell::GetBool() const
     return std::get<bool>(_value);
 }
 
+// Преобразование ячейки в текст для вывода и файлового хранения.
 std::string Cell::ToString() const
 {
     if (IsNull()) { return "NULL"; }
@@ -152,6 +160,7 @@ bool Cell::operator!=(const Cell& iOther) const
     return !(*this == iOther);
 }
 
+// Сравнение через variant используется для сортировки; сравнение SQL с NULL отдельно обрабатывается исполнителем.
 bool Cell::operator<(const Cell& iOther) const
 {
     return _value < iOther._value;
@@ -172,11 +181,13 @@ bool Cell::operator>=(const Cell& iOther) const
     return !(*this < iOther);
 }
 
+// Строка хранит последовательность ячеек в порядке столбцов таблицы.
 void Row::AddCell(const Cell& iCell)
 {
     _cells.push_back(iCell);
 }
 
+// at проверяет границы вектора; некорректный номер вызывает исключение.
 void Row::SetCell(const int iIndex, const Cell& iCell)
 {
     _cells.at(iIndex) = iCell;
@@ -192,15 +203,18 @@ int Row::GetCellCount() const
     return static_cast<int>(_cells.size());
 }
 
+// Удаление ячейки сдвигает следующие ячейки влево.
 void Row::DropCell(const int iIndex)
 {
     (void)_cells.at(iIndex);
     _cells.erase(_cells.begin() + iIndex);
 }
 
+// Таблица может быть временной или иметь пути к файлам схемы и данных.
 Table::Table(const std::string& iName) : _tableName(iName)
 {
 }
+// Таблица может быть временной или иметь пути к файлам схемы и данных.
 Table::Table(const std::string& iName, const std::string& iStructurePath, const std::string& iDataPath) : _tableName(iName), _structureFilePath(iStructurePath), _dataFilePath(iDataPath)
 {
 }
@@ -215,6 +229,7 @@ void Table::SetName(const std::string iNewName)
     _tableName = iNewName;
 }
 
+// Изменение схемы делает прежние индексы неактуальными.
 void Table::AddColumn(const Column& iColumn)
 {
     _columns.push_back(iColumn);
@@ -242,6 +257,7 @@ DataType Table::GetColumnType(const int iIndex) const
     return _columns.at(iIndex).GetType();
 }
 
+// Удаляем описание столбца и помечаем индексы для перестроения.
 void Table::DropColumn(const int iIndex)
 {
     (void)_columns.at(iIndex);
@@ -255,6 +271,7 @@ int Table::GetRowCount() const
     return static_cast<int>(_rows.size());
 }
 
+// Проверяем число ячеек и их типы на соответствие схеме; NULL проверяется отдельно.
 ValidationResult Table::ValidateRow(const Row& iRow) const
 {
     if (iRow.GetCellCount() != static_cast<int>(_columns.size())) {
@@ -276,12 +293,14 @@ ValidationResult Table::ValidateRow(const Row& iRow) const
     return ValidationResult::OK;
 }
 
+// Преобразуем значение в ключ хеш-таблицы; +0 и -0 должны иметь одинаковый ключ.
 std::string Table::MakeIndexKey(const Cell& iValue)
 {
     if (iValue.IsDouble() && iValue.GetDouble() == 0.0) { return "0"; }
     return iValue.ToString();
 }
 
+// Проверяем корректность строки относительно схемы, включая NOT NULL.
 void Table::CheckConstraints(const Row& iRow) const
 {
     if (ValidateRow(iRow) != ValidationResult::OK) { throw std::runtime_error("Invalid row count or type"); }
@@ -292,9 +311,11 @@ void Table::CheckConstraints(const Row& iRow) const
     }
 }
 
+// Ленивое построение хеш-индексов по уникальным столбцам: если индекс актуален, повторная работа не нужна.
 void Table::RebuildIndexes() const
 {
     if (!_indexesDirty) { return; }
+    // Строим временную карту индексов: если найдётся нарушение UNIQUE, старый индекс не заменится.
     decltype(_indexes) indexes;
     for (int i = 0; i < GetColumnCount(); ++i) {
         if (_columns[i].IsUnique()) { indexes.try_emplace(i); }
@@ -312,11 +333,13 @@ void Table::RebuildIndexes() const
     _indexesDirty = false;
 }
 
+// Построение индекса также проверяет отсутствие повторяющихся уникальных ключей.
 void Table::ValidateConstraints() const
 {
     RebuildIndexes();
 }
 
+// Поиск по индексу: nullopt означает отсутствие подходящего индекса, пустой вектор — отсутствие совпадений.
 std::optional<std::vector<int>> Table::FindIndexedRows(const int iColumn, const Cell& iValue) const
 {
     if (iValue.IsNull() || iValue.GetType() != GetColumnType(iColumn)) { return std::nullopt; }
@@ -332,6 +355,7 @@ std::optional<std::vector<int>> Table::FindIndexedRows(const int iColumn, const 
     return std::vector<int>{it->second};
 }
 
+// Перед добавлением строки проверяем ограничения, затем обновляем хеш-индекс и инвалидируем B+ дерево.
 ValidationResult Table::InsertRow(const Row& iRow)
 {
     const auto result = ValidateRow(iRow);
@@ -353,9 +377,11 @@ ValidationResult Table::InsertRow(const Row& iRow)
     return ValidationResult::OK;
 }
 
+// Проверяем всю пачку строк на ограничения до её вставки, включая повторы внутри пачки.
 void Table::InsertRows(const std::vector<Row>& iRows)
 {
     RebuildIndexes();
+    // pending хранит ключи новых строк для обнаружения повторов внутри одной команды INSERT.
     std::unordered_map<int, std::unordered_set<std::string>> pending;
     for (const auto& row : iRows) {
         CheckConstraints(row);
@@ -369,6 +395,7 @@ void Table::InsertRows(const std::vector<Row>& iRows)
     for (const auto& row : iRows) { InsertRow(row); }
 }
 
+// Обновление данных: при изменении уникального ключа сначала проверяем копию таблицы, чтобы ошибочная команда не повредила данные.
 void Table::UpdateRows(const std::vector<int>& iRows, const std::vector<std::pair<int, Cell>>& iChanges)
 {
     if (iRows.empty()) { return; }
@@ -380,6 +407,7 @@ void Table::UpdateRows(const std::vector<int>& iRows, const std::vector<std::pai
         if (!value.IsNull() && value.GetType() != definition.GetType()) { throw std::runtime_error("Update type mismatch"); }
         indexed |= definition.IsUnique();
     }
+    // При обновлении уникального столбца необходимо перепроверить уникальность всех строк.
     if (indexed) {
         // Validate the final state before committing an indexed update.
         Table changed = *this;
@@ -397,6 +425,7 @@ void Table::UpdateRows(const std::vector<int>& iRows, const std::vector<std::pai
     }
 }
 
+// Возвращаем изменяемый указатель на строку. Изменения через указатель могут нарушить актуальность индексов.
 Row* Table::GetRow(const int iRowIndex)
 {
     if (iRowIndex >= 0 && iRowIndex < GetRowCount()) {
@@ -408,10 +437,13 @@ Row* Table::GetRow(const int iRowIndex)
     return nullptr;
 }
 
+// Удаляем строки одним проходом с сохранением порядка оставшихся, затем перестраиваем индексы по необходимости.
 void Table::DeleteRows(const std::vector<int>& iIndexes)
 {
+    // Сначала отмечаем удаляемые строки по их исходным номерам.
     std::vector<bool> removed(_rows.size(), false);
     for (const int index : iIndexes) { removed.at(index) = true; }
+    // Перемещаем оставшиеся строки к началу вектора, не вызывая дорогостоящее erase для каждой строки.
     std::size_t writeIndex = 0;
     for (std::size_t readIndex = 0; readIndex < _rows.size(); ++readIndex) {
         if (!removed[readIndex]) {
@@ -424,6 +456,7 @@ void Table::DeleteRows(const std::vector<int>& iIndexes)
     _rangeDirty = true;
 }
 
+// TRUNCATE очищает значения, сохраняя схему таблицы.
 void Table::ClearRows()
 {
     _rows.clear();
@@ -431,11 +464,13 @@ void Table::ClearRows()
     _rangeDirty = true;
 }
 
+// Возвращаем ссылку только для чтения: копировать всю таблицу не требуется.
 const std::vector<Row>& Table::SelectAll() const
 {
     return _rows;
 }
 
+// Настраиваем места хранения схемы и строк.
 void Table::SetStructurePath(const std::string& iPath)
 {
     _structureFilePath = iPath;
@@ -446,6 +481,7 @@ void Table::SetDataPath(const std::string& iPath)
     _dataFilePath = iPath;
 }
 
+// В текстовом файле схемы записываем имена, типы, ограничения и метаданные столбцов.
 bool Table::SaveStructureToFile() const
 {
     ValidateConstraints();
@@ -480,6 +516,7 @@ bool Table::SaveStructureToFile() const
     return true;
 }
 
+// Восстанавливаем описание столбцов из текстового файла и проверяем его формат.
 bool Table::LoadStructureFromFile()
 {
     std::ifstream fin(_structureFilePath);
@@ -526,6 +563,7 @@ bool Table::LoadStructureFromFile()
     return true;
 }
 
+// Записываем строки в текстовом формате; кавычки позволяют отличить строку "NULL" от отсутствующего значения.
 bool Table::SaveDataToFile() const
 {
     std::ofstream fout(_dataFilePath + ".tmp", std::ios::binary);
@@ -551,6 +589,7 @@ bool Table::SaveDataToFile() const
     return true;
 }
 
+// Читаем поля, распознаём кавычки и NULL, преобразуем значения по типам схемы и проверяем ограничения.
 bool Table::LoadDataFromFile()
 {
     std::ifstream fin(_dataFilePath, std::ios::binary);
@@ -609,6 +648,7 @@ bool Table::LoadDataFromFile()
     return true;
 }
 
+// Конструкторы базы создают объект с именем и каталогом хранения.
 Database::Database() : _databaseName(""), _databaseFolderPath("")
 {
 }
@@ -624,6 +664,7 @@ std::string Database::GetName() const
     return _databaseName;
 }
 
+// Ищем таблицу по имени. Если её нет, возвращаем nullptr.
 Table* Database::GetTable(const std::string& iTableName)
 {
     for (Table& table : _tables) {
@@ -634,6 +675,7 @@ Table* Database::GetTable(const std::string& iTableName)
     return nullptr;
 }
 
+// Создаём таблицу с собственными путями к файлам; дублирующееся имя не допускается.
 bool Database::CreateTable(const std::string& iTableName)
 {
     if (GetTable(iTableName) != nullptr) {
@@ -652,6 +694,7 @@ bool Database::CreateTable(const std::string& iTableName)
     return true;
 }
 
+// Удаляем таблицу из памяти и её файлы на диске.
 void Database::DropTable(const std::string& iTableName)
 {
     for (size_t i = 0; i < _tables.size(); i++) {
@@ -673,6 +716,7 @@ void Database::DropTable(const std::string& iTableName)
     throw std::runtime_error("Table not found: " + iTableName);
 }
 
+// Собираем имена таблиц для SHOW TABLES.
 std::vector<std::string> Database::ListTables() const
 {
     std::vector<std::string> names;
@@ -684,6 +728,7 @@ std::vector<std::string> Database::ListTables() const
     return names;
 }
 
+// Текстовое сохранение: отдельно записываем метаданные базы, схемы и данные таблиц.
 void Database::SaveDatabase() const
 {
     ValidateReferences();
@@ -707,8 +752,10 @@ void Database::SaveDatabase() const
     std::cout << "Database saved.\n";
 }
 
+// Восстанавливаем базу из двоичного снимка, если он имеется, иначе читаем текстовые файлы.
 void Database::LoadDatabase()
 {
+    // Двоичный снимок имеет приоритет перед текстовым представлением.
     if (std::filesystem::exists(_databaseFolderPath + "/database.sdb")) { BinaryStorage::Load(*this); return; }
     std::vector<Table> loadedTables;
 
@@ -747,6 +794,7 @@ void Database::LoadDatabase()
     }
 
     if (fin.bad()) { throw std::runtime_error("Failed to read table registry"); }
+    // Проверяем ссылочную целостность восстановленного состояния до замены текущих таблиц.
     Database candidate = *this;
     candidate._tables = std::move(loadedTables);
     candidate.ValidateReferences();
@@ -756,6 +804,7 @@ void Database::LoadDatabase()
     fin.close();
 }
 
+// Храним имя таблицы и столбца, на которые указывает внешний ключ.
 void Column::SetReference(const std::string& iTable, const std::string& iColumn)
 {
     _referenceTable = iTable;
@@ -767,17 +816,20 @@ void Column::SetIndexName(const std::string& iName) { _indexName = iName; }
 const std::string& Column::GetIndexName() const { return _indexName; }
 const Column& Table::GetColumn(const int iIndex) const { return _columns.at(iIndex); }
 
+// Записываем имя явного индекса в метаданные столбца и отмечаем необходимость построения дерева.
 void Table::CreateIndex(const int iColumn, const std::string& iName)
 {
     if (!_columns.at(iColumn).GetIndexName().empty()) { throw std::runtime_error("Column already indexed"); }
     _columns.at(iColumn).SetIndexName(iName);
     _rangeDirty = true;
 }
+// Удаляем определение индекса; дерево перестроится при следующем обращении.
 void Table::DropIndex(const int iColumn)
 {
     _columns.at(iColumn).SetIndexName("");
     _rangeDirty = true;
 }
+// Лениво создаём B+ деревья для явно индексированных столбцов; NULL не участвует в индексном поиске.
 void Table::RebuildRangeIndexes() const
 {
     if (!_rangeDirty) { return; }
@@ -795,6 +847,7 @@ void Table::RebuildRangeIndexes() const
     _rangeIndexes = std::move(indexes);
     _rangeDirty = false;
 }
+// Передаём условие диапазона дереву: направление и включение граничного значения задаются аргументами.
 std::optional<std::vector<int>> Table::FindRange(const int iColumn, const Cell& iValue, const bool iLower, const bool iInclusive) const
 {
     if (_columns.at(iColumn).GetIndexName().empty() || iValue.IsNull() || iValue.GetType() != GetColumnType(iColumn)) { return std::nullopt; }
@@ -802,6 +855,7 @@ std::optional<std::vector<int>> Table::FindRange(const int iColumn, const Cell& 
     return _rangeIndexes.at(iColumn)->FindRange(iValue, iLower, iInclusive);
 }
 
+// Проверяем, имеются ли внешние ключи в таблицах базы.
 bool Database::HasReferences() const
 {
     for (const auto& table : _tables) {
@@ -811,6 +865,7 @@ bool Database::HasReferences() const
     }
     return false;
 }
+// Проверяем ссылочную целостность: значение внешнего ключа должно существовать в целевом столбце, NULL допустим.
 void Database::ValidateReferences() const
 {
     for (const auto& table : _tables) {
@@ -829,6 +884,7 @@ void Database::ValidateReferences() const
         }
     }
 }
+// Имя индекса должно быть уникальным в пределах базы, а столбец существовать.
 void Database::CreateIndex(const std::string& iName, const std::string& iTable, const std::string& iColumn)
 {
     for (const auto& table : _tables) { for (int i = 0; i < table.GetColumnCount(); ++i) { if (table.GetColumn(i).GetIndexName() == iName) { throw std::runtime_error("Index already exists"); } } }
@@ -836,6 +892,7 @@ void Database::CreateIndex(const std::string& iName, const std::string& iTable, 
     if (pTable) { for (int i = 0; i < pTable->GetColumnCount(); ++i) { if (pTable->GetColumnName(i) == iColumn) { pTable->CreateIndex(i, iName); return; } } }
     throw std::runtime_error("Index target not found");
 }
+// Находим индекс по имени среди таблиц и удаляем его определение.
 void Database::DropIndex(const std::string& iName)
 {
     for (auto& table : _tables) { for (int i = 0; i < table.GetColumnCount(); ++i) { if (table.GetColumn(i).GetIndexName() == iName) { table.DropIndex(i); return; } } }

@@ -1,3 +1,4 @@
+// Описание модели данных Sirius. Иерархия композиции: Database содержит Table, Table содержит Column и Row, Row содержит Cell.
 #pragma once
 
 #include <string>
@@ -11,6 +12,7 @@
 class BPlusTree;
 class BinaryStorage;
 
+// Перечень допустимых типов столбцов, NONE соответствует NULL.
 enum class DataType
 {
     NONE,
@@ -20,8 +22,10 @@ enum class DataType
     BOOL
 };
 
+// Храним значение без ручного управления памятью через std::variant.
 using Value = std::variant<std::monostate, int, double, std::string, bool>;
 
+// Результат сверки строки со схемой.
 enum class ValidationResult
 {
     OK,
@@ -29,6 +33,7 @@ enum class ValidationResult
     TYPE_MISMATCH
 };
 
+// Описание столбца: схема, тип и ограничения.
 class Column
 {
 public:
@@ -52,9 +57,11 @@ private:
     bool _primary;
     bool _unique;
     bool _notNull;
+    // Метаданные внешнего ключа и явно созданного индекса.
     std::string _referenceTable, _referenceColumn, _indexName;
 };
 
+// Одно значение любого поддерживаемого типа или NULL.
 class Cell
 {
 public:
@@ -87,9 +94,11 @@ public:
     bool operator>=(const Cell& iOther) const;
 
 private:
+    // variant хранит ровно один из допустимых типов.
     Value _value;
 };
 
+// Строка таблицы; порядок ячеек соответствует порядку столбцов.
 class Row
 {
 public:
@@ -104,9 +113,11 @@ public:
     void DropCell(const int iIndex);
 
 private:
+    // Вектор позволяет обращаться к значению по номеру столбца.
     std::vector<Cell> _cells;
 };
 
+// Таблица объединяет схему, данные и индексы; методы контролируют корректность изменений.
 class Table
 {
 public:
@@ -160,16 +171,22 @@ private:
     static std::string MakeIndexKey(const Cell& iValue);
 
     std::string _tableName;
+    // Схема таблицы.
     std::vector<Column> _columns;
+    // Данные в оперативной памяти.
     std::vector<Row> _rows;
     std::string _structureFilePath;
     std::string _dataFilePath;
+    // Хеш-индексы уникальных значений: номер столбца → значение → номер строки.
     mutable std::unordered_map<int, std::unordered_map<std::string, int>> _indexes;
+    // Флаг устаревания: индекс перестраивается только при необходимости.
     mutable bool _indexesDirty = true;
+    // Явно созданные B+ индексы для поиска равенств и диапазонов.
     mutable std::unordered_map<int, std::shared_ptr<const BPlusTree>> _rangeIndexes;
     mutable bool _rangeDirty = true;
 };
 
+// База содержит таблицы и отвечает за их хранение и ссылочную целостность.
 class Database
 {
 public:
@@ -192,9 +209,11 @@ public:
     void DropIndex(const std::string& iName);
 
 private:
+    // Разрешаем классу хранения напрямую читать и восстанавливать закрытые поля базы.
     friend class BinaryStorage;
 
     std::string _databaseName;
+    // Таблицы, принадлежащие данной базе.
     std::vector<Table> _tables;
     std::string _databaseFolderPath;
 };

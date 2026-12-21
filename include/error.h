@@ -1,3 +1,4 @@
+// Иерархия исключений Sirius для ошибок синтаксиса, типов и выполнения. Все наследуются от стандартного std::runtime_error.
 #pragma once
 
 #include <stdexcept>

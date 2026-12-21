@@ -1,8 +1,10 @@
+// Типы токенов SQL и интерфейс лексического анализатора. Токен хранит вид, текст и координаты в исходной команде.
 #pragma once
 
 #include <cstddef>
 #include <string>
 
+// Перечисление всех распознаваемых лексем: ключевые слова, символы, литералы и идентификаторы.
 enum class TokenType
 {
     // ----- Literals & Identifiers -----
@@ -105,6 +107,7 @@ enum class TokenType
     UNKOWN
 };
 
+// Одна лексема с текстом и позицией; координаты нужны для сообщений об ошибках.
 class Token
 {
 public:
@@ -119,10 +122,12 @@ public:
 private:
     TokenType _type;
     std::string _lexeme;
+    // Координаты лексемы в исходном тексте.
     int _line;
     int _column;
 };
 
+// Последовательно читает исходный SQL и выдаёт готовые токены по запросу Parser.
 class Tokenizer
 {
 public:
@@ -134,8 +139,10 @@ private:
     void Advance();
     void SkipWhiteSpace();
 
+    // Исходная команда и позиция текущего символа.
     std::string _input;
     size_t _position;
+    // Координаты лексемы в исходном тексте.
     int _line;
     int _column;
 };

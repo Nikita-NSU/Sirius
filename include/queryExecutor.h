@@ -1,3 +1,4 @@
+// Структуры разобранных SQL-запросов и интерфейс исполнителя. После разбора токены текста больше не нужны.
 #pragma once
 
 #include "core.h"
@@ -7,15 +8,18 @@
 #include <vector>
 
 // Predicate AST; comparison nodes are leaves, AND/OR are binary nodes.
+// Узел дерева WHERE: лист сравнивает ячейку, внутренний узел объединяет два выражения через AND или OR.
 struct Expression
 {
     TokenType op;
     int column = -1;
     Cell value;
+    // Дочерние узлы принадлежат только этому узлу и автоматически освобождаются.
     std::unique_ptr<Expression> pLeft;
     std::unique_ptr<Expression> pRight;
 };
 
+// Один столбец результата SELECT с возможной агрегатной функцией и псевдонимом.
 struct Projection
 {
     TokenType aggregate = TokenType::TOK_IDENTIFIER;
@@ -23,6 +27,7 @@ struct Projection
     std::string alias;
 };
 
+// Условие HAVING проверяет значение агрегата или столбца группы.
 struct GroupFilter
 {
     Projection projection;
@@ -32,6 +37,7 @@ struct GroupFilter
 
 // Bound syntax trees for SELECT and row mutations. Column names in predicates
 // are resolved during parsing; execution never reads tokens.
+// Все параметры SELECT после завершения синтаксического анализа.
 struct SelectQuery
 {
     bool selectAll = false;
@@ -45,22 +51,26 @@ struct SelectQuery
     bool descending = false;
     std::optional<int> limit;
 };
+// Пачка новых строк, полученных из VALUES.
 struct InsertQuery
 {
     std::vector<Row> rows;
 };
+// Пары «номер столбца — новое значение», условие WHERE и LIMIT.
 struct UpdateQuery
 {
     std::vector<std::pair<int, Cell>> changes;
     std::unique_ptr<Expression> pWhere;
     std::optional<int> limit;
 };
+// Условие отбора и максимальное число удаляемых строк.
 struct DeleteQuery
 {
     std::unique_ptr<Expression> pWhere;
     std::optional<int> limit;
 };
 
+// Статические операции исполнения: отдельное состояние объекта не требуется.
 class QueryExecutor
 {
 public:

@@ -1,3 +1,4 @@
+// Синтаксический анализ SQL. Parser получает токены, проверяет их порядок, уточняет имена столбцов и передаёт запросы исполнителю.
 #include "parser.h"
 #include "helper.h"
 #include "error.h"
@@ -11,21 +12,25 @@
 #include <stdexcept>
 #include <tuple>
 
+// Создаём лексический анализатор и сразу загружаем первый токен команды.
 Parser::Parser(const std::string& iInput, const int iStartLine) : _tokenizer(iInput, iStartLine)
 {
     _current = _tokenizer.NextToken();
 }
 
+// Переход к следующему токену.
 void Parser::Advance()
 {
     _current = _tokenizer.NextToken();
 }
 
+// Проверка типа текущего токена без продвижения вперёд.
 bool Parser::Match(const TokenType iType) const
 {
     return _current.GetType() == iType;
 }
 
+// Ожидаем обязательный токен; если он отсутствует, сообщаем позицию синтаксической ошибки.
 void Parser::Consume(const TokenType iExpected)
 {
     if (!Match(iExpected)) {
@@ -35,6 +40,7 @@ void Parser::Consume(const TokenType iExpected)
     return;
 }
 
+// Распознаём поддерживаемые типы столбцов и преобразуем токен в DataType.
 DataType Parser::ParseDataType()
 {
     if (Match(TokenType::TOK_INT)) {
@@ -60,6 +66,7 @@ DataType Parser::ParseDataType()
     throw SyntaxException(SyntaxError::UNRECOGNIZED_DATA_TYPE, _current.GetLine(), _current.GetColumn(), _current.GetLexeme(), "");
 }
 
+// Разбираем SQL-литерал: число, строку, TRUE, FALSE или NULL. Для чисел различаем INT и DOUBLE.
 Cell Parser::ParseValue()
 {
     if (Match(TokenType::TOK_NUMBER)) {
@@ -102,6 +109,7 @@ Cell Parser::ParseValue()
     throw SyntaxException(SyntaxError::UNRECOGNIZED_VALUE, _current.GetLine(), _current.GetColumn(), _current.GetLexeme(), "");
 }
 
+// LIMIT требует целое неотрицательное число.
 int Parser::ParseLimitValue()
 {
     Consume(TokenType::TOK_LIMIT);
@@ -120,17 +128,22 @@ int Parser::ParseLimitValue()
     return limit;
 }
 
+// Строим лист дерева выражений: номер столбца, оператор и значение. Скобки запускают рекурсивный разбор.
 std::unique_ptr<Expression> Parser::ParsePredicate(const Table* ipTable, const int iDepth)
 {
+    // Ограничиваем глубину вложенности скобок, чтобы сложное выражение не переполнило стек.
     if (iDepth > 128) { throw std::runtime_error("Expression nesting limit"); }
     if (Match(TokenType::TOK_LPAREN)) {
         Advance(); auto pExpression = ParseExpression(ipTable, iDepth + 1); Consume(TokenType::TOK_RPAREN); return pExpression;
     }
+    // Умный указатель владеет узлом дерева и автоматически освобождает память.
     auto pNode = std::make_unique<Expression>();
     const auto column = _current.GetLexeme(); Consume(TokenType::TOK_IDENTIFIER);
+    // Разрешаем имя в числовой номер столбца один раз, а не для каждой строки.
     pNode->column = GetColumnIndex(ipTable, column);
     if (pNode->column < 0) { throw std::runtime_error("Unknown column: " + column); }
     pNode->op = _current.GetType();
+    // IS NULL и IS NOT NULL не требуют обычного значения правого операнда.
     if (Match(TokenType::TOK_IS)) {
         Advance(); if (Match(TokenType::TOK_NOT)) { pNode->op = TokenType::TOK_NOT; Advance(); }
         Consume(TokenType::TOK_NULL); return pNode;
@@ -142,8 +155,10 @@ std::unique_ptr<Expression> Parser::ParsePredicate(const Table* ipTable, const i
     if (!pNode->value.IsNull() && type != pNode->value.GetType() && !((type == DataType::INT || type == DataType::DOUBLE) && (pNode->value.IsInt() || pNode->value.IsDouble()))) { throw std::runtime_error("Incompatible comparison types: " + column); }
     return pNode;
 }
+// Объединяем предикаты операциями AND; они имеют больший приоритет, чем OR.
 std::unique_ptr<Expression> Parser::ParseAnd(const Table* ipTable, const int iDepth)
 {
+    // Сначала читаем левую часть, затем присоединяем по одному правому предикату.
     auto pLeft = ParsePredicate(ipTable, iDepth);
     int count = 0;
     while (Match(TokenType::TOK_AND)) {
@@ -153,8 +168,10 @@ std::unique_ptr<Expression> Parser::ParseAnd(const Table* ipTable, const int iDe
     }
     return pLeft;
 }
+// Верхний уровень разбора WHERE: объединяет AND-выражения через OR.
 std::unique_ptr<Expression> Parser::ParseExpression(const Table* ipTable, const int iDepth)
 {
+    // На этом уровне целое AND-выражение считается одним операндом OR.
     auto pLeft = ParseAnd(ipTable, iDepth);
     int count = 0;
     while (Match(TokenType::TOK_OR)) {
@@ -164,6 +181,7 @@ std::unique_ptr<Expression> Parser::ParseExpression(const Table* ipTable, const 
     }
     return pLeft;
 }
+// EXPLAIN показывает предполагаемый способ поиска, не выполняя SELECT.
 void Parser::ParseExplain(DatabaseManager& ioManager)
 {
     Consume(TokenType::TOK_EXPLAIN); Consume(TokenType::TOK_SELECT);
@@ -182,6 +200,7 @@ void Parser::ParseExplain(DatabaseManager& ioManager)
     std::cout << "Query plan: " << QueryExecutor::Explain(*pTable, pExpression.get()) << "\n";
 }
 
+// Главный диспетчер: по первому токену выбираем метод разбора SQL-команды.
 void Parser::Parse(DatabaseManager& ioManager)
 {
     switch (_current.GetType()) {
@@ -198,6 +217,7 @@ void Parser::Parse(DatabaseManager& ioManager)
         case TokenType::TOK_TRUNCATE : ParseTruncate(ioManager); break;
         case TokenType::TOK_RENAME : ParseRename(ioManager); break;
 
+        // SAVE выбирает текстовый формат по умолчанию или бинарный после слова BINARY.
         case TokenType::TOK_SAVE   : {
             Database* pDb = ioManager.GetCurrentDatabase();
             if (!pDb) {
@@ -212,6 +232,7 @@ void Parser::Parse(DatabaseManager& ioManager)
             break;
         }
 
+        // LOAD восстанавливает состояние выбранной базы с диска.
         case TokenType::TOK_LOAD   : {
             Database* pDb = ioManager.GetCurrentDatabase();
             if (!pDb) {
@@ -228,6 +249,7 @@ void Parser::Parse(DatabaseManager& ioManager)
     }
 }
 
+// CREATE создаёт базу, индекс или таблицу. Сначала разбираем схему и ограничения, затем применяем их.
 void Parser::ParseCreate(DatabaseManager& ioManager)
 {
     Consume(TokenType::TOK_CREATE);
@@ -263,8 +285,10 @@ void Parser::ParseCreate(DatabaseManager& ioManager)
         std::string tableName = _current.GetLexeme();
         Consume(TokenType::TOK_IDENTIFIER);
 
+        // Временный вектор позволяет проверить всю схему до её создания.
         std::vector<Column> columns;
         bool hasPrimary = false;
+        // Каждое описание ссылки хранит исходный столбец, имя целевой таблицы и имя целевого столбца.
         std::vector<std::tuple<std::string,std::string,std::string>> references;
         Consume(TokenType::TOK_LPAREN);
 
@@ -284,6 +308,7 @@ void Parser::ParseCreate(DatabaseManager& ioManager)
                 throw std::runtime_error("Duplicate column: " + columnName);
             }
             const DataType type = ParseDataType();
+            // Собираем ограничения столбца после его типа; единственный PRIMARY KEY разрешён на таблицу.
             bool primary = false, unique = false, notNull = false;
             while (true) {
                 if (Match(TokenType::TOK_PRIMARY) && !primary && !hasPrimary) {
@@ -305,11 +330,13 @@ void Parser::ParseCreate(DatabaseManager& ioManager)
         } while (true);
         Consume(TokenType::TOK_RPAREN);
         Consume(TokenType::TOK_SEMICOLON);
+        // Связываем определения внешних ключей с уже разобранными столбцами.
         for (const auto& [column,parent,target] : references) {
             auto it = std::find_if(columns.begin(), columns.end(), [&](const Column& iCol) { return iCol.GetName() == column; });
             if (it == columns.end() || !it->GetReferenceTable().empty()) { throw std::runtime_error("Invalid FOREIGN KEY column"); }
             it->SetReference(parent,target);
         }
+        // Для внешнего ключа целевой столбец обязан быть уникальным и иметь тот же тип.
         // Validate the new schema without copying existing rows or indexes.
         for (const auto& column : columns) {
             if (column.GetReferenceTable().empty()) { continue; }
@@ -330,6 +357,7 @@ void Parser::ParseCreate(DatabaseManager& ioManager)
     }
 }
 
+// DROP удаляет базу, таблицу или индекс после проверки имени объекта.
 void Parser::ParseDrop(DatabaseManager& ioManager)
 {
     Consume(TokenType::TOK_DROP);
@@ -365,6 +393,7 @@ void Parser::ParseDrop(DatabaseManager& ioManager)
     }
 }
 
+// USE выбирает базу, с которой будут работать последующие команды.
 void Parser::ParseUse(DatabaseManager& ioManager)
 {
     Consume(TokenType::TOK_USE);
@@ -376,6 +405,7 @@ void Parser::ParseUse(DatabaseManager& ioManager)
     ioManager.UseDatabase(dbName);
 }
 
+// По следующему слову определяем, что нужно показать: базы, таблицы или столбцы.
 void Parser::ParseShow(DatabaseManager& ioManager)
 {
     Consume(TokenType::TOK_SHOW);
@@ -391,6 +421,7 @@ void Parser::ParseShow(DatabaseManager& ioManager)
     }
 }
 
+// SHOW TABLES выводит имена таблиц выбранной базы.
 void Parser::ParseShowTables(DatabaseManager& ioManager)
 {
     Consume(TokenType::TOK_TABLES);
@@ -406,6 +437,7 @@ void Parser::ParseShowTables(DatabaseManager& ioManager)
     }
 }
 
+// SHOW DATABASES выводит имена известных менеджеру баз.
 void Parser::ParseShowDatabases(DatabaseManager& ioManager)
 {
     Consume(TokenType::TOK_DATABASES);
@@ -423,6 +455,7 @@ void Parser::ParseShowDatabases(DatabaseManager& ioManager)
     }
 }
 
+// SHOW COLUMNS показывает типы, ограничения и индексы столбцов.
 void Parser::ParseShowColumns(DatabaseManager& ioManager)
 {
     Consume(TokenType::TOK_COLUMNS);
@@ -496,6 +529,7 @@ void Parser::ParseShowColumns(DatabaseManager& ioManager)
     PrintBorder(widths, columnIndexes);
 }
 
+// Преобразуем список VALUES в вектор строк и передаём его исполнителю для вставки.
 void Parser::ParseInsert(DatabaseManager& ioManager)
 {
     Consume(TokenType::TOK_INSERT);
@@ -525,6 +559,7 @@ void Parser::ParseInsert(DatabaseManager& ioManager)
     QueryExecutor::Execute(*pTable, query);
 }
 
+// ALTER TABLE изменяет схему. Работа с копией позволяет не оставить частично изменённую таблицу при ошибке.
 void Parser::ParseAlter(DatabaseManager& ioManager)
 {
     Consume(TokenType::TOK_ALTER);
@@ -539,6 +574,7 @@ void Parser::ParseAlter(DatabaseManager& ioManager)
     Table* pTable = pDb->GetTable(tableName);
     CheckNotNull(pTable, tableName);
 
+    // Редактируем копию таблицы, а не исходный объект.
     Table changed = *pTable;
     Table* pOriginal = pTable;
     pTable = &changed;
@@ -562,6 +598,7 @@ void Parser::ParseAlter(DatabaseManager& ioManager)
             pTable->AddColumn(Column(columnName, type));
 
             for (int i = 0; i < static_cast<int>(pTable->GetRowCount()); i++) {
+                // Существующие строки получают значение NULL в новом столбце.
                 pTable->GetRow(i)->AddCell(Cell());
             }
 
@@ -611,6 +648,7 @@ void Parser::ParseAlter(DatabaseManager& ioManager)
     *pOriginal = std::move(changed);
 }
 
+// Один элемент SELECT: имя столбца или агрегатная функция с необязательным псевдонимом.
 Projection Parser::ParseProjection()
 {
     Projection projection;
@@ -621,6 +659,7 @@ Projection Parser::ParseProjection()
     } else { projection.column = _current.GetLexeme(); Consume(TokenType::TOK_IDENTIFIER); }
     return projection;
 }
+// Разбираем SELECT по порядку SQL-клауз и формируем SelectQuery. Исполнение выполняется отдельным классом.
 void Parser::ParseSelect(DatabaseManager& ioManager)
 {
     Consume(TokenType::TOK_SELECT);
@@ -671,6 +710,7 @@ void Parser::ParseSelect(DatabaseManager& ioManager)
     QueryExecutor::Execute(*pTable, query);
 }
 
+// Разбираем соединение двух таблиц по равенству столбцов и создаём временную объединённую таблицу.
 Table Parser::ParseJoin(Database* ipDb, const Table* ipTable1)
 {
     const TokenType joinType = _current.GetType();
@@ -699,6 +739,7 @@ Table Parser::ParseJoin(Database* ipDb, const Table* ipTable1)
     return QueryExecutor::Join(*ipTable1, *pTable2, leftIndex, rightIndex, joinType);
 }
 
+// Собираем присваивания SET, необязательный WHERE и LIMIT; передаём UpdateQuery исполнителю.
 void Parser::ParseUpdate(DatabaseManager& ioManager)
 {
     Consume(TokenType::TOK_UPDATE);
@@ -727,6 +768,7 @@ void Parser::ParseUpdate(DatabaseManager& ioManager)
     QueryExecutor::Execute(*pTable, query);
 }
 
+// Разбираем условие удаления и ограничение числа строк, формируем DeleteQuery.
 void Parser::ParseDelete(DatabaseManager& ioManager)
 {
     Consume(TokenType::TOK_DELETE);
@@ -743,6 +785,7 @@ void Parser::ParseDelete(DatabaseManager& ioManager)
     QueryExecutor::Execute(*pTable, query);
 }
 
+// Удаляем все строки таблицы, сохраняя столбцы и ограничения.
 void Parser::ParseTruncate(DatabaseManager& ioManager)
 {
     Consume(TokenType::TOK_TRUNCATE);
@@ -764,6 +807,7 @@ void Parser::ParseTruncate(DatabaseManager& ioManager)
 
 }
 
+// Обрабатываем переименование столбца и проверяем отсутствие конфликтов имён.
 void Parser::ParseRename(DatabaseManager& ioManager)
 {
     Consume(TokenType::TOK_RENAME);

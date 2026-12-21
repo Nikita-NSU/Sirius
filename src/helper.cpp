@@ -1,3 +1,4 @@
+// Вспомогательные алгоритмы: сравнение значений, выбор строк, LIKE, поиск имён столбцов и табличный вывод.
 #include "helper.h"
 #include "error.h"
 
@@ -7,6 +8,7 @@
 #include <numeric>
 #include <stdexcept>
 
+// Преобразует тип токена в текст для сообщений о синтаксической ошибке.
 std::string ConvertTokenTypeToString(const TokenType iType)
 {
     switch (iType) {
@@ -70,6 +72,7 @@ std::string ConvertTokenTypeToString(const TokenType iType)
     }
 }
 
+// Печатает горизонтальную границу ASCII-таблицы с учётом ширины столбцов.
 void PrintBorder(const std::vector<int>& iWidths, const std::vector<int>& iColumnIndexes)
 {
     for (std::size_t i = 0; i < iColumnIndexes.size(); i++) {
@@ -78,14 +81,17 @@ void PrintBorder(const std::vector<int>& iWidths, const std::vector<int>& iColum
     std::cout << "+\n";
 }
 
+// Сравнивает две ячейки в соответствии с оператором WHERE или HAVING.
 bool EvaluateCondition(const Cell& iLeft, const TokenType iOp, const Cell& iRight)
 {
     if (iOp == TokenType::TOK_IS) { return iLeft.IsNull(); }
     if (iOp == TokenType::TOK_NOT) { return !iLeft.IsNull(); }
+    // Обычное сравнение с NULL не проходит фильтр. IS NULL и IS NOT NULL обработаны выше.
     if (iLeft.IsNull() || iRight.IsNull()) { return false; }
     if (iOp == TokenType::TOK_LIKE) {
         return iLeft.IsString() && iRight.IsString() && MatchLike(iLeft.GetString(), iRight.GetString());
     }
+    // INT и DOUBLE приводятся к double при сравнении разных числовых типов; прочие несовпадения запрещены.
     if (iLeft.GetType() != iRight.GetType()) {
         if ((iLeft.IsInt() || iLeft.IsDouble()) && (iRight.IsInt() || iRight.IsDouble())) {
             return EvaluateCondition(Cell(iLeft.IsInt() ? static_cast<double>(iLeft.GetInt()) : iLeft.GetDouble()), iOp, Cell(iRight.IsInt() ? static_cast<double>(iRight.GetInt()) : iRight.GetDouble()));
@@ -104,6 +110,7 @@ bool EvaluateCondition(const Cell& iLeft, const TokenType iOp, const Cell& iRigh
     }
 }
 
+// Подбирает номера строк: пытается использовать индекс, иначе проверяет всю таблицу.
 std::vector<int> GetMatchingRows(const Table* ipTable, const int iColIndex, const TokenType iOp, const Cell& iCompVal)
 {
     if (iOp == TokenType::TOK_EQUAL || iOp == TokenType::TOK_EQUAL_EQUAL) {
@@ -112,6 +119,7 @@ std::vector<int> GetMatchingRows(const Table* ipTable, const int iColIndex, cons
     if (iOp == TokenType::TOK_GREATER || iOp == TokenType::TOK_GREATER_EQUAL || iOp == TokenType::TOK_LESS || iOp == TokenType::TOK_LESS_EQUAL) {
         if (auto rows = ipTable->FindRange(iColIndex, iCompVal, iOp == TokenType::TOK_GREATER || iOp == TokenType::TOK_GREATER_EQUAL, iOp == TokenType::TOK_GREATER_EQUAL || iOp == TokenType::TOK_LESS_EQUAL)) { return std::move(*rows); }
     }
+    // Full Scan: без подходящего индекса сравниваем каждую строку, сложность O(n).
     std::vector<int> matchingRows;
 
     for (int i = 0; i < ipTable->GetRowCount(); i++) {
@@ -125,6 +133,7 @@ std::vector<int> GetMatchingRows(const Table* ipTable, const int iColIndex, cons
     return matchingRows;
 }
 
+// Линейно ищет столбец по имени. -1 означает отсутствие; повтор имени — неоднозначность после JOIN.
 int GetColumnIndex(const Table* ipTable, const std::string& iColumnName)
 {
     int found = -1;
@@ -139,6 +148,7 @@ int GetColumnIndex(const Table* ipTable, const std::string& iColumnName)
     return found;
 }
 
+// Проверяет полученный указатель на таблицу перед обращением к её данным.
 void CheckNotNull(const void* ipTable, const std::string& iTableName)
 {
     if (!ipTable) {
@@ -146,6 +156,7 @@ void CheckNotNull(const void* ipTable, const std::string& iTableName)
     }
 }
 
+// Проверяет, входит ли токен в набор поддерживаемых операторов сравнения.
 bool CheckOperator(const TokenType iOperatorType)
 {
     switch (iOperatorType) {
@@ -157,6 +168,7 @@ bool CheckOperator(const TokenType iOperatorType)
     }
 }
 
+// Создаёт вектор номеров строк от 0 до n-1 (запрос без WHERE).
 std::vector<int> GetAllRowIndexes(const Table* ipTable)
 {
     std::vector<int> indexes(ipTable->GetRowCount());
@@ -164,8 +176,10 @@ std::vector<int> GetAllRowIndexes(const Table* ipTable)
     return indexes;
 }
 
+// Сопоставляет строку с шаблоном SQL LIKE: % — любое число байтов, _ — один байт.
 bool MatchLike(const std::string& iText, const std::string& iPattern)
 {
+    // Храним позицию последнего % и позицию для повторной попытки, чтобы обходиться без рекурсии.
     std::size_t textIndex = 0, patternIndex = 0, starIndex = std::string::npos, retryIndex = 0;
     while (textIndex < iText.size()) {
         if (patternIndex < iPattern.size() && iPattern[patternIndex] == '%') {
@@ -174,6 +188,7 @@ bool MatchLike(const std::string& iText, const std::string& iPattern)
         } else if (patternIndex < iPattern.size() && (iPattern[patternIndex] == '_' || iPattern[patternIndex] == iText[textIndex])) {
             ++patternIndex;
             ++textIndex;
+        // Если символы не совпали, расширяем участок, соответствующий последнему %, на один байт.
         } else if (starIndex != std::string::npos) {
             patternIndex = starIndex + 1;
             textIndex = ++retryIndex;
@@ -185,6 +200,7 @@ bool MatchLike(const std::string& iText, const std::string& iPattern)
     return patternIndex == iPattern.size();
 }
 
+// Начальная ширина для вывода определяется длиной имени столбца или псевдонима AS.
 std::vector<int> ComputeColumnWidths(const Table* ipTable, const std::vector<int>& iColIndexes, const std::vector<std::string>& iAliasNames)
 {
     std::vector<int> widths;
@@ -198,10 +214,12 @@ std::vector<int> ComputeColumnWidths(const Table* ipTable, const std::vector<int
     return widths;
 }
 
+// DISTINCT: множество векторов выбранных ячеек хранит уже встречавшиеся комбинации.
 void RemoveDuplicateRows(const Table* ipTable, const std::vector<int>& iColumnIndexes, std::vector<int>& ioRowIndexes)
 {
     const auto& rows = ipTable->SelectAll();
     std::set<std::vector<Cell>> seen;
+    // remove_if отмечает повторы, erase удаляет их из списка номеров; сами строки таблицы не изменяются.
     ioRowIndexes.erase(std::remove_if(ioRowIndexes.begin(), ioRowIndexes.end(), [&](const int iRowIndex) {
         std::vector<Cell> values;
         values.reserve(iColumnIndexes.size());
@@ -210,12 +228,14 @@ void RemoveDuplicateRows(const Table* ipTable, const std::vector<int>& iColumnIn
     }), ioRowIndexes.end());
 }
 
+// Вывод результата в консоль: сначала измеряем максимальные ширины, затем заголовки и значения.
 void PrintTableResult(const Table* ipTable, const std::vector<int>& iColIndexes, const std::vector<int>& iRowIndexes, const std::vector<std::string>& iAliasNames, const bool iDistinct)
 {
     std::vector<int> widths = ComputeColumnWidths(ipTable, iColIndexes, iAliasNames);
 
     auto order = iRowIndexes;
     if (iDistinct) { RemoveDuplicateRows(ipTable, iColIndexes, order); }
+    // Используем ссылки на исходные строки вместо их копирования; расширяем колонки по данным результата.
     const auto& allRows = ipTable->SelectAll();
     for (const int rowIndex : order) {
         for (std::size_t i = 0; i < iColIndexes.size(); ++i) {

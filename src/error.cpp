@@ -1,6 +1,8 @@
+// Формирование сообщений об ошибках SQL. Текст исключения строится один раз при его создании.
 #include "error.h"
 
 namespace {
+// Промежуточное описание ошибки: код, заголовок и поясняющее сообщение.
 struct ErrorInfo
 {
     const char* pCode;
@@ -8,6 +10,7 @@ struct ErrorInfo
     std::string message;
 };
 
+// Преобразует код синтаксической ошибки в понятное человеку описание.
 ErrorInfo Describe(const SyntaxError iCode, const std::string& iErrorLexeme, const std::string& iCorrectLexeme)
 {
     switch (iCode) {
@@ -29,6 +32,7 @@ ErrorInfo Describe(const SyntaxError iCode, const std::string& iErrorLexeme, con
     return {"UNKNOWN", "SYNTAX ERROR: Unknown", "An unknown syntax error occurred."};
 }
 
+// Формирует диагностику неверного числового литерала или ограничения LIMIT.
 ErrorInfo Describe(const TypeError iCode, const std::string& iErrorLexeme, const std::string&)
 {
     switch (iCode) {
@@ -42,6 +46,7 @@ ErrorInfo Describe(const TypeError iCode, const std::string& iErrorLexeme, const
     return {"UNKNOWN", "TYPE ERROR: Unknown", "An unknown type error occurred."};
 }
 
+// Описывает ошибки обращения к отсутствующей базе, таблице или столбцу.
 ErrorInfo Describe(const RuntimeError iCode, const std::string& iErrorLexeme, const std::string& iCorrectLexeme)
 {
     switch (iCode) {
@@ -55,6 +60,7 @@ ErrorInfo Describe(const RuntimeError iCode, const std::string& iErrorLexeme, co
     return {"UNKNOWN", "RUNTIME ERROR: Unknown", "An unknown runtime error occurred."};
 }
 
+// Общий формат диагностики для всех трёх видов исключений.
 std::string FormatError(const char* ipCategory, const ErrorInfo& iInfo, const int iLine, const int iColumn)
 {
     const std::string divider = "============================================================\n";
@@ -64,16 +70,19 @@ std::string FormatError(const char* ipCategory, const ErrorInfo& iInfo, const in
 }
 }
 
+// Передаёт сформированный текст в базовый класс SiriusException.
 SyntaxException::SyntaxException(const SyntaxError iCode, const int iLineNumber, const int iColumnNumber, const std::string& iErrorLexeme, const std::string& iCorrectLexeme)
     : SiriusException(FormatError("SYNTAX", Describe(iCode, iErrorLexeme, iCorrectLexeme), iLineNumber, iColumnNumber))
 {
 }
 
+// Конструктор исключения для несовместимого или недопустимого типа значения.
 TypeException::TypeException(const TypeError iCode, const int iLineNumber, const int iColumnNumber, const std::string& iErrorLexeme, const std::string& iCorrectLexeme)
     : SiriusException(FormatError("TYPE", Describe(iCode, iErrorLexeme, iCorrectLexeme), iLineNumber, iColumnNumber))
 {
 }
 
+// Конструктор исключения для ошибки при работе с объектами базы.
 RuntimeException::RuntimeException(const RuntimeError iCode, const int iLineNumber, const int iColumnNumber, const std::string& iErrorLexeme, const std::string& iCorrectLexeme)
     : SiriusException(FormatError("RUNTIME", Describe(iCode, iErrorLexeme, iCorrectLexeme), iLineNumber, iColumnNumber))
 {

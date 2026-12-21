@@ -1,3 +1,4 @@
+// Точка входа: выбирает интерактивную консоль или выполнение файла SQL. Саму обработку запросов делегирует Session.
 #include "main.h"
 #include "session.h"
 
@@ -6,6 +7,7 @@
 #include <stdexcept>
 
 namespace Sirius {
+// В режиме файла создаём один Session на весь сценарий, чтобы команды использовали одну активную базу.
 void RunScript(const std::filesystem::path& iFileName)
 {
     if (iFileName.extension() != ".sirius" && iFileName.extension() != ".sql") {
@@ -15,19 +17,23 @@ void RunScript(const std::filesystem::path& iFileName)
     if (!file) { throw std::runtime_error("Cannot open script"); }
     Session session;
     std::string line;
+    // Передаём каждую строку в Session; завершённые команды выполняются при встрече точки с запятой.
     while (std::getline(file, line)) { session.ProcessLine(line, false); }
     if (file.bad()) { throw std::runtime_error("Script read failure"); }
     session.Finish();
 }
 
+// Интерактивная консоль: читает команды пользователя до выхода или конца потока.
 void RunConsole()
 {
     Session session;
     std::cout << "Sirius 1.4 | .help for commands | SAVE; or SAVE BINARY; to persist changes\n";
     std::string line;
     while (true) {
+        // Если предыдущая команда не завершена, показываем приглашение продолжения ввода.
         std::cout << (session.HasPendingStatement() ? "   ...> " : "sirius> ") << std::flush;
         if (!std::getline(std::cin, line)) { break; }
+        // Служебные команды с точкой допустимы только между SQL-командами.
         if (!session.HasPendingStatement()) {
             if (line == ".exit" || line == ".quit") { break; }
             if (line == ".help") {
@@ -40,6 +46,7 @@ void RunConsole()
                 continue;
             }
         }
+        // true: ошибки отдельного SQL-запроса выводятся, но консоль продолжает работу.
         session.ProcessLine(line, true);
     }
     if (std::cin.bad()) { throw std::runtime_error("Console read failure"); }
@@ -47,6 +54,7 @@ void RunConsole()
 }
 }
 
+// argc — число аргументов запуска, argv — их значения. 0 означает успех, 1 — ошибку.
 int main(const int iArgc, char* ipArgv[])
 {
     try {
